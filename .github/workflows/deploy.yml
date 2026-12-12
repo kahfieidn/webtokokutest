@@ -25,43 +25,33 @@ jobs:
       - name: 📦 Install Dependencies
         run: npm ci
 
-      - name: ⚙️ Generate Prisma Client
-        run: npx prisma generate
-        env:
-          DATABASE_URL: "postgresql://dummy:dummy@localhost:5432/dummy"
-
-      - name: 🏗️ Build Next.js (Standalone)
+      - name: 🏗️ Build Next.js
         run: npm run build
         env:
           NODE_ENV: production
-          NEXT_PUBLIC_SITE_URL: "https://webtokoku.com"
+          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          NEXT_PUBLIC_PRIMARY_DOMAIN: ${{ secrets.NEXT_PUBLIC_PRIMARY_DOMAIN }}
+          NEXT_PUBLIC_TENANT_SUBDOMAINS: ${{ secrets.NEXT_PUBLIC_TENANT_SUBDOMAINS }}
+          NEXT_PUBLIC_WEBTOKOKU_ADMIN_WA: ${{ secrets.NEXT_PUBLIC_WEBTOKOKU_ADMIN_WA  }}
+          NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${{ secrets.NEXT_PUBLIC_TURNSTILE_SITE_KEY }}
+          NEXT_PUBLIC_STOREFRONT_DOMAIN: ${{ secrets.NEXT_PUBLIC_STOREFRONT_DOMAIN }}
+          NEXT_PUBLIC_LEGACY_VERCEL_DOMAIN: ${{ secrets.NEXT_PUBLIC_LEGACY_VERCEL_DOMAIN }}
 
-      - name: 📁 Prepare Standalone Bundle
+      - name: 📁 Prepare cPanel Bundle
         run: |
-          # 1. Salin static assets & public ke dalam standalone (standar resmi Next.js)
-          cp -r .next/static .next/standalone/.next/
-          cp -r public .next/standalone/
-
-          # 2. Siapkan folder deployment
           mkdir -p deploy/tmp
-          
-          # Salin seluruh struktur .next/standalone sehingga entry point .next/standalone/server.js tersedia
-          mkdir -p deploy/.next
-          cp -r .next/standalone deploy/.next/
-          
-          # Salin juga static assets & public ke root deploy sebagai fallback proxy Apache
-          cp -r .next/static deploy/.next/
+
+          # Salin hasil build .next (tanpa cache), static public, config, dan startup file server.js
+          cp -r .next deploy/
+          rm -rf deploy/.next/cache
           cp -r public deploy/
-          
-          # Salin prisma schema, package.json, dan server.js custom
-          cp -r prisma deploy/
-          cp package.json deploy/package.json
-          cp server.js deploy/server.js
+          cp package.json package-lock.json server.js next.config.mjs deploy/
 
           # Buat trigger restart Passenger
           touch deploy/tmp/restart.txt
 
-          # 3. Kompresi ke tar.gz (sangat cepat, hemat bandwidth, & menjaga permission file Linux)
+          # Kompresi ke tar.gz (hemat bandwidth & menjaga permission file Linux)
           cd deploy && tar -czf ../deploy.tar.gz . && cd ..
 
       - name: 🚀 Transfer Bundle via SCP
@@ -74,7 +64,7 @@ jobs:
           source: "deploy.tar.gz"
           target: ${{ secrets.SSH_DIR }}
 
-      - name: ⚡ Extract & Restart Passenger via SSH
+      - name: ⚡ Extract, Install Prod Deps & Restart Passenger via SSH
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.SSH_HOST }}
@@ -82,14 +72,27 @@ jobs:
           password: ${{ secrets.SSH_PASSWORD }}
           port: ${{ secrets.SSH_PORT || 22 }}
           script: |
+            set -e
             cd ${{ secrets.SSH_DIR }}
-            
-            # Extract file bundle tanpa menimpa file .env atau folder uploads
+
+            # Hapus build lama agar tidak ada chunk usang, lalu extract tanpa menimpa .env.production / node_modules
+            rm -rf .next
             tar -xzf deploy.tar.gz
-            rm deploy.tar.gz
-            
-            # Pastikan folder tmp ada dan sentuh restart.txt untuk reload Node.js
+            rm -f deploy.tar.gz
+
+            # Aktifkan nodevenv cPanel jika secret CPANEL_NODEVENV diisi, lalu install production dependencies (pakai npm install, bukan npm ci)
+            if [ -n "${{ secrets.CPANEL_NODEVENV }}" ] && [ -f "${{ secrets.CPANEL_NODEVENV }}/bin/activate" ]; then
+              source "${{ secrets.CPANEL_NODEVENV }}/bin/activate"
+            fi
+
+            if command -v npm >/dev/null 2>&1; then
+              npm install --omit=dev --no-audit --no-fund
+            else
+              echo "WARNING: npm tidak ditemukan di PATH. Set secret CPANEL_NODEVENV atau jalankan Run NPM Install di cPanel."
+            fi
+
+            # Pastikan folder tmp ada dan sentuh restart.txt untuk reload Node.js Passenger
             mkdir -p tmp
             touch tmp/restart.txt
-            
+
             echo "✓ Deployment complete! Node.js Passenger restarted."
