@@ -3,7 +3,7 @@ name: Deploy to Server via SSH
 on:
   push:
     branches:
-      - main
+      - research-baseline
   workflow_dispatch: # Memungkinan trigger manual dari tab Actions di GitHub
 
 jobs:
