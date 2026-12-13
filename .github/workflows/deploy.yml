@@ -4,7 +4,7 @@ on:
   push:
     branches:
       - research-baseline
-  workflow_dispatch: # Memungkinan trigger manual dari tab Actions di GitHub
+  workflow_dispatch:
 
 jobs:
   deploy:
